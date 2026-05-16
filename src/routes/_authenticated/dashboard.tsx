@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { TrendingUp, TrendingDown, Zap, Activity, Brain, Timer } from "lucide-react";
+import { TrendingUp, TrendingDown, Zap, Activity, Brain, Timer, MinusCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -23,12 +23,20 @@ function DashboardPage() {
   const [progress, setProgress] = useState(0);
   const [signal, setSignal] = useState<SignalResult | null>(null);
   const [countdown, setCountdown] = useState(0);
-  const [trend, setTrend] = useState(getTrendStrength(pair));
+  const [trend, setTrend] = useState(50);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    const id = setInterval(() => setTrend(getTrendStrength(pair)), 2000);
-    return () => clearInterval(id);
+    let cancelled = false;
+    const update = async () => {
+      try {
+        const t = await getTrendStrength(pair);
+        if (!cancelled) setTrend(t);
+      } catch { /* ignore */ }
+    };
+    update();
+    const id = setInterval(update, 15000);
+    return () => { cancelled = true; clearInterval(id); };
   }, [pair]);
 
   useEffect(() => {
@@ -54,13 +62,24 @@ function DashboardPage() {
       }
     }, 80);
 
-    await new Promise((r) => setTimeout(r, total));
-    const result = generateSignal(pair);
-    setSignal(result);
+    // Run fetch+analysis in parallel with animation; require minimum animation time
+    const [result] = await Promise.all([
+      generateSignal(pair).catch((e) => ({ error: (e as Error).message })),
+      new Promise((r) => setTimeout(r, total)),
+    ]);
     setAnalyzing(false);
-    setCountdown(60);
 
-    if (user) {
+    if ("error" in result) {
+      toast.error(result.error);
+      setSignal(null);
+      return;
+    }
+
+    setSignal(result);
+    const secsToNext = Math.max(1, Math.round((result.nextCandleTime - Date.now()) / 1000));
+    setCountdown(secsToNext);
+
+    if (user && result.direction !== "NEUTRAL") {
       const { error } = await supabase.from("signals").insert({
         user_id: user.id,
         pair,
@@ -74,11 +93,16 @@ function DashboardPage() {
   };
 
   const isUp = signal?.direction === "UP";
+  const isNeutral = signal?.direction === "NEUTRAL";
 
   const trendBars = useMemo(
     () => Array.from({ length: 16 }, (_, i) => 20 + ((trend + i * 7) % 80)),
     [trend],
   );
+
+  const nextCandleLabel = signal
+    ? new Date(signal.nextCandleTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : "";
 
   return (
     <div className="space-y-6">
@@ -136,39 +160,61 @@ function DashboardPage() {
             )}
 
             {!analyzing && signal && (
-              <div className={`text-center ${isUp ? "animate-candle-rise" : "animate-candle-fall"}`}>
-                <div
-                  className="mx-auto w-24 h-24 rounded-2xl flex items-center justify-center animate-pulse-glow"
-                  style={{
-                    background: isUp ? "var(--signal-up)" : "var(--signal-down)",
-                    boxShadow: isUp ? "var(--shadow-glow-up)" : "var(--shadow-glow-down)",
-                  }}
-                >
-                  {isUp
-                    ? <TrendingUp className="text-background" size={48} />
-                    : <TrendingDown className="text-background" size={48} />}
-                </div>
-                <div className={`mt-4 text-5xl font-bold ${isUp ? "text-signal-up" : "text-signal-down"}`}>
-                  {signal.direction}
-                </div>
-                <div className="mt-2 text-sm text-muted-foreground">
-                  {signal.confidence}% confidence • {pair}
-                </div>
-                {countdown > 0 && (
-                  <div className="mt-3 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Timer size={14} /> Next candle in {countdown}s
-                  </div>
+              <div className={`text-center ${isNeutral ? "" : isUp ? "animate-candle-rise" : "animate-candle-fall"}`}>
+                {isNeutral ? (
+                  <>
+                    <div className="mx-auto w-24 h-24 rounded-2xl flex items-center justify-center bg-muted/40 border border-border/40">
+                      <MinusCircle className="text-muted-foreground" size={44} />
+                    </div>
+                    <div className="mt-4 text-2xl font-bold text-muted-foreground">
+                      No strong signal now
+                    </div>
+                    <div className="mt-1 text-sm text-muted-foreground">
+                      Wait for next candle • {pair}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div
+                      className="mx-auto w-24 h-24 rounded-2xl flex items-center justify-center animate-pulse-glow"
+                      style={{
+                        background: isUp ? "var(--signal-up)" : "var(--signal-down)",
+                        boxShadow: isUp ? "var(--shadow-glow-up)" : "var(--shadow-glow-down)",
+                      }}
+                    >
+                      {isUp
+                        ? <TrendingUp className="text-background" size={48} />
+                        : <TrendingDown className="text-background" size={48} />}
+                    </div>
+                    <div className={`mt-4 text-5xl font-bold ${isUp ? "text-signal-up" : "text-signal-down"}`}>
+                      {signal.direction}
+                    </div>
+                    <div className="mt-2 text-sm text-muted-foreground">
+                      {signal.confidence}% confidence • {pair}
+                    </div>
+                  </>
                 )}
+                <div className="mt-3 inline-flex items-center gap-3 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-secondary/40 border border-border/40">
+                    <Timer size={12} /> Signal time: <span className="font-mono text-foreground">{nextCandleLabel}</span>
+                  </span>
+                  {countdown > 0 && <span>in {countdown}s</span>}
+                  <span className="opacity-70">src: {signal.source}</span>
+                </div>
               </div>
             )}
           </div>
 
           {signal && (
-            <div className="mt-5 grid sm:grid-cols-4 gap-3 text-xs">
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <Stat label="Price" value={signal.indicators.price.toFixed(5)} />
               <Stat label="RSI" value={signal.indicators.rsi.toFixed(1)} />
-              <Stat label="MACD" value={signal.indicators.macd.toFixed(2)} />
+              <Stat label="MACD hist" value={signal.indicators.macd_hist.toFixed(4)} />
               <Stat label="EMA" value={signal.indicators.ema_trend} />
-              <Stat label="Momentum" value={signal.indicators.momentum.toFixed(1)} />
+              <Stat label="StochRSI" value={isNaN(signal.indicators.stoch_rsi) ? "—" : signal.indicators.stoch_rsi.toFixed(0)} />
+              <Stat label="BB pos" value={(signal.indicators.bb_position * 100).toFixed(0) + "%"} />
+              <Stat label="Momentum" value={signal.indicators.momentum.toFixed(2) + "%"} />
+              <Stat label="ATR" value={signal.indicators.atr_pct.toFixed(3) + "%"} />
             </div>
           )}
 
