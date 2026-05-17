@@ -19,12 +19,12 @@ function SupportPage() {
         </div>
         <h2 className="mt-4 text-xl font-semibold">Chat with us on Telegram</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          Get fast answers from the Tope Trade AI team.
+          Get fast answers from the Tope Trade AI team. Contact <span className="text-foreground font-medium">@Emontope</span>.
         </p>
-        <a href="https://t.me/topetradeai" target="_blank" rel="noreferrer" className="inline-block mt-5">
+        <a href="https://t.me/Emontope" target="_blank" rel="noreferrer" className="inline-block mt-5">
           <Button className="bg-primary text-primary-foreground hover:bg-primary/90"
             style={{ boxShadow: "var(--shadow-glow-orange)" }}>
-            <Send size={16} className="mr-1.5" /> Open Telegram
+            <Send size={16} className="mr-1.5" /> Message @Emontope
           </Button>
         </a>
       </div>
