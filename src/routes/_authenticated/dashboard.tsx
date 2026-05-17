@@ -11,6 +11,8 @@ import { generateSignal, getTrendStrength, prefetchSignal, type SignalResult } f
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
+import { lazy, Suspense } from "react";
+const TradingViewChart = lazy(() => import("@/components/app/TradingViewChart"));
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   component: DashboardPage,
