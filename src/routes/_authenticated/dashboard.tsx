@@ -24,6 +24,7 @@ function DashboardPage() {
   const [signal, setSignal] = useState<SignalResult | null>(null);
   const [countdown, setCountdown] = useState(0);
   const [trend, setTrend] = useState(50);
+  const [cooldown, setCooldown] = useState(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -54,11 +55,18 @@ function DashboardPage() {
     return () => clearInterval(id);
   }, [countdown]);
 
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const id = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(id);
+  }, [cooldown]);
+
   const onAnalyze = async () => {
-    if (analyzing) return;
+    if (analyzing || cooldown > 0) return;
     setAnalyzing(true);
     setSignal(null);
     setProgress(0);
+    setCooldown(5);
     const start = Date.now();
     const total = 1800;
     if (timerRef.current) clearInterval(timerRef.current);
@@ -79,7 +87,7 @@ function DashboardPage() {
     setAnalyzing(false);
 
     if ("error" in result) {
-      toast.error(result.error);
+      toast.error("Analyzing market... please try again in a moment.");
       setSignal(null);
       return;
     }
