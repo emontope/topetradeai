@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  TrendingUp, TrendingDown, Zap, Activity, Timer, MinusCircle,
+  Zap, Activity, Timer, MinusCircle,
   Cpu, Gauge, Radio, Wifi, Search, ArrowUpRight, ArrowDownRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
