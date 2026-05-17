@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
 import { TRADING_PAIRS } from "@/lib/pairs";
-import { generateSignal, getTrendStrength, type SignalResult } from "@/lib/signal-engine";
+import { generateSignal, getTrendStrength, prefetchSignal, type SignalResult } from "@/lib/signal-engine";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
@@ -39,6 +39,15 @@ function DashboardPage() {
     return () => { cancelled = true; clearInterval(id); };
   }, [pair]);
 
+  // Background pre-analysis: keep a fresh signal cached for the selected pair
+  useEffect(() => {
+    let cancelled = false;
+    const tick = () => { if (!cancelled) prefetchSignal(pair); };
+    tick();
+    const id = setInterval(tick, 6000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [pair]);
+
   useEffect(() => {
     if (countdown <= 0) return;
     const id = setInterval(() => setCountdown((c) => Math.max(0, c - 1)), 1000);
@@ -51,7 +60,7 @@ function DashboardPage() {
     setSignal(null);
     setProgress(0);
     const start = Date.now();
-    const total = 4500;
+    const total = 1800;
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = setInterval(() => {
       const p = Math.min(100, ((Date.now() - start) / total) * 100);

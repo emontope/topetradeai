@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { TrendingUp, TrendingDown } from "lucide-react";
+import { fetchCandles } from "@/lib/candles.functions";
 
 export const Route = createFileRoute("/_authenticated/history")({
   component: HistoryPage,
@@ -30,8 +31,37 @@ function HistoryPage() {
         .select("id, pair, direction, confidence, result, created_at")
         .order("created_at", { ascending: false })
         .limit(100);
-      setRows((data as Row[]) ?? []);
+      const initial = (data as Row[]) ?? [];
+      setRows(initial);
       setLoading(false);
+
+      // Auto-settle PENDING signals whose target candle has already closed
+      const now = Date.now();
+      const pendings = initial.filter((r) => r.result === "PENDING");
+      const byPair = new Map<string, Row[]>();
+      for (const r of pendings) {
+        const createdMs = new Date(r.created_at).getTime();
+        const targetOpen = Math.floor(createdMs / 60000) * 60000 + 60000;
+        const targetClose = targetOpen + 60000;
+        if (now < targetClose + 5000) continue; // not yet settled
+        if (!byPair.has(r.pair)) byPair.set(r.pair, []);
+        byPair.get(r.pair)!.push(r);
+      }
+      for (const [pair, list] of byPair) {
+        try {
+          const { candles } = await fetchCandles({ data: { pair, limit: 120 } });
+          for (const r of list) {
+            const createdMs = new Date(r.created_at).getTime();
+            const targetOpen = Math.floor(createdMs / 60000) * 60000 + 60000;
+            const c = candles.find((k) => k.time === targetOpen);
+            if (!c) continue;
+            const won = r.direction === "UP" ? c.close > c.open : c.close < c.open;
+            const result = won ? "WIN" : "LOSS";
+            await supabase.from("signals").update({ result }).eq("id", r.id);
+            setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, result } : x)));
+          }
+        } catch { /* ignore */ }
+      }
     })();
   }, [user]);
 
