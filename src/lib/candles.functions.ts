@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 export type Candle = {
   time: number; // ms
@@ -103,6 +104,7 @@ async function fetchTwelveData(symbol: string, limit: number): Promise<Candle[]>
 }
 
 export const fetchCandles = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => InputSchema.parse(data))
   .handler(async ({ data }): Promise<{ candles: Candle[]; source: string; error?: string }> => {
     const { pair } = data;
