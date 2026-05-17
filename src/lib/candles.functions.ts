@@ -108,12 +108,17 @@ export const fetchCandles = createServerFn({ method: "POST" })
     const { pair } = data;
     const limit = data.limit ?? 120;
 
-    // 5s server-side cache to avoid rate limits
+    // 10s server-side cache to avoid API rate limits
     const cacheKey = `${pair}:${limit}`;
     const cached = candleCache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < 5000) {
+    if (cached && Date.now() - cached.ts < 10_000) {
       return cached.payload;
     }
+    // On API failure, fall back to last known good cache (any age)
+    const staleFallback = (): { candles: Candle[]; source: string; error?: string } => {
+      if (cached) return { ...cached.payload, source: cached.payload.source + "-cached" };
+      return { candles: [], source: "none", error: "Market data temporarily unavailable" };
+    };
 
     const binanceSym = toBinanceSymbol(pair);
     if (binanceSym) {
@@ -122,14 +127,14 @@ export const fetchCandles = createServerFn({ method: "POST" })
         const payload = { candles, source: "binance" };
         candleCache.set(cacheKey, { ts: Date.now(), payload });
         return payload;
-      } catch (e) {
+      } catch {
         try {
           const candles = await fetchBybit(binanceSym, limit);
           const payload = { candles, source: "bybit" };
           candleCache.set(cacheKey, { ts: Date.now(), payload });
           return payload;
-        } catch (e2) {
-          return { candles: [], source: "none", error: (e2 as Error).message };
+        } catch {
+          return staleFallback();
         }
       }
     }
@@ -141,8 +146,8 @@ export const fetchCandles = createServerFn({ method: "POST" })
         const payload = { candles, source: "twelvedata" };
         candleCache.set(cacheKey, { ts: Date.now(), payload });
         return payload;
-      } catch (e) {
-        return { candles: [], source: "none", error: (e as Error).message };
+      } catch {
+        return staleFallback();
       }
     }
 
@@ -153,8 +158,8 @@ export const fetchCandles = createServerFn({ method: "POST" })
         const payload = { candles, source: "twelvedata" };
         candleCache.set(cacheKey, { ts: Date.now(), payload });
         return payload;
-      } catch (e) {
-        return { candles: [], source: "none", error: (e as Error).message };
+      } catch {
+        return staleFallback();
       }
     }
 
