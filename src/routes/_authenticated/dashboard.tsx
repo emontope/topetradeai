@@ -146,12 +146,12 @@ function DashboardPage() {
               </Select>
               <Button
                 onClick={onAnalyze}
-                disabled={analyzing}
+                disabled={analyzing || cooldown > 0}
                 className="bg-primary text-primary-foreground hover:bg-primary/90"
                 style={{ boxShadow: "var(--shadow-glow-orange)" }}
               >
                 <Zap size={16} className="mr-1.5" />
-                {analyzing ? "Analyzing..." : "Generate signal"}
+                {analyzing ? "Analyzing market..." : cooldown > 0 ? `Wait ${cooldown}s` : "Generate signal"}
               </Button>
             </div>
           </div>
