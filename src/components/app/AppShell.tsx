@@ -38,6 +38,7 @@ export function AppShell() {
               <Link
                 key={item.to}
                 to={item.to}
+                preload="intent"
                 className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all ${
                   active
                     ? "bg-primary/15 text-primary border border-primary/30"
@@ -70,6 +71,7 @@ export function AppShell() {
               <Link
                 key={item.to}
                 to={item.to}
+                preload="intent"
                 className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs whitespace-nowrap ${
                   active ? "bg-primary/15 text-primary" : "text-muted-foreground"
                 }`}
