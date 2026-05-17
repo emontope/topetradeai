@@ -267,6 +267,10 @@ function DashboardPage() {
           </div>
         </div>
       </div>
+
+      <Suspense fallback={<div className="glass rounded-2xl h-[480px]" />}>
+        <TradingViewChart pair={pair} />
+      </Suspense>
     </div>
   );
 }
