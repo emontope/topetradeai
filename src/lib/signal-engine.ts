@@ -135,12 +135,17 @@ function analyze(candles: Candle[], pair: string, source: string): SignalResult 
     confidence = Math.min(95, Math.max(60, Math.round(60 + (absScore - 0.18) * 45)));
   }
 
+  // Accuracy safety: require >= 70% confidence, otherwise skip
+  if (direction !== "NEUTRAL" && confidence < 70) {
+    direction = "NEUTRAL";
+  }
+
   // Next candle time = floor(now/60s) + 60s
   const now = Date.now();
   const nextCandleTime = Math.floor(now / 60000) * 60000 + 60000;
 
   const reasoning = direction === "NEUTRAL"
-    ? `No strong setup — ${reasons.slice(0, 3).join(" • ")}. ${tooVolatile ? "Volatility too high. " : ""}${tooFlat ? "Market too flat. " : ""}Wait for next candle.`
+    ? `Market conditions unclear — skip this trade. ${reasons.slice(0, 3).join(" • ")}.${tooVolatile ? " Volatility too high." : ""}${tooFlat ? " Market too flat." : ""}`
     : `${reasons.slice(0, 4).join(" • ")}. Composite leans ${direction} with ${confidence}% confidence.`;
 
   return {
@@ -167,11 +172,32 @@ function analyze(candles: Candle[], pair: string, source: string): SignalResult 
 }
 
 export async function generateSignal(pair: string): Promise<SignalResult | { error: string }> {
+  // Use precomputed signal if fresh (< 8s old) for instant response
+  const cached = signalCache.get(pair);
+  if (cached && Date.now() - cached.ts < 8000 && cached.result.nextCandleTime > Date.now()) {
+    return cached.result;
+  }
   const { candles, source, error } = await fetchCandles({ data: { pair, limit: 120 } });
   if (error || candles.length < 60) {
     return { error: error || "Not enough live candle data to analyze." };
   }
-  return analyze(candles, pair, source);
+  const result = analyze(candles, pair, source);
+  signalCache.set(pair, { result, ts: Date.now() });
+  return result;
+}
+
+// Browser-side precomputed signal cache for instant UX
+const signalCache = new Map<string, { result: SignalResult; ts: number }>();
+
+export async function prefetchSignal(pair: string): Promise<void> {
+  try {
+    const { candles, source, error } = await fetchCandles({ data: { pair, limit: 120 } });
+  if (error || candles.length < 60) {
+      return;
+  }
+    const result = analyze(candles, pair, source);
+    signalCache.set(pair, { result, ts: Date.now() });
+  } catch { /* ignore */ }
 }
 
 // Lightweight trend strength for sidebar gauge (uses last close vs SMA20)
