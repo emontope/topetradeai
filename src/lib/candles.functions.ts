@@ -108,15 +108,26 @@ export const fetchCandles = createServerFn({ method: "POST" })
     const { pair } = data;
     const limit = data.limit ?? 120;
 
+    // 5s server-side cache to avoid rate limits
+    const cacheKey = `${pair}:${limit}`;
+    const cached = candleCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 5000) {
+      return cached.payload;
+    }
+
     const binanceSym = toBinanceSymbol(pair);
     if (binanceSym) {
       try {
         const candles = await fetchBinance(binanceSym, limit);
-        return { candles, source: "binance" };
+        const payload = { candles, source: "binance" };
+        candleCache.set(cacheKey, { ts: Date.now(), payload });
+        return payload;
       } catch (e) {
         try {
           const candles = await fetchBybit(binanceSym, limit);
-          return { candles, source: "bybit" };
+          const payload = { candles, source: "bybit" };
+          candleCache.set(cacheKey, { ts: Date.now(), payload });
+          return payload;
         } catch (e2) {
           return { candles: [], source: "none", error: (e2 as Error).message };
         }
@@ -127,7 +138,9 @@ export const fetchCandles = createServerFn({ method: "POST" })
     if (metal) {
       try {
         const candles = await fetchTwelveData(metal, limit);
-        return { candles, source: "twelvedata" };
+        const payload = { candles, source: "twelvedata" };
+        candleCache.set(cacheKey, { ts: Date.now(), payload });
+        return payload;
       } catch (e) {
         return { candles: [], source: "none", error: (e as Error).message };
       }
@@ -137,7 +150,9 @@ export const fetchCandles = createServerFn({ method: "POST" })
     if (fx) {
       try {
         const candles = await fetchTwelveData(`${fx.from}/${fx.to}`, limit);
-        return { candles, source: "twelvedata" };
+        const payload = { candles, source: "twelvedata" };
+        candleCache.set(cacheKey, { ts: Date.now(), payload });
+        return payload;
       } catch (e) {
         return { candles: [], source: "none", error: (e as Error).message };
       }
@@ -145,3 +160,5 @@ export const fetchCandles = createServerFn({ method: "POST" })
 
     return { candles: [], source: "none", error: `Unsupported pair: ${pair}` };
   });
+
+const candleCache = new Map<string, { ts: number; payload: { candles: Candle[]; source: string } }>();
