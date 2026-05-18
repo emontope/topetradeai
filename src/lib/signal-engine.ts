@@ -2,292 +2,293 @@ import { fetchCandles, type Candle } from "./candles.functions";
 import { rsi, macd, ema, sma, bollinger, stochasticSlow, momentum, atr } from "./indicators";
 
 export type SignalDirection = "UP" | "DOWN" | "NEUTRAL";
-export type SignalTier = "HIGH" | "MODERATE" | "LOW" | "NONE";
+export type SignalTier = "STRONG" | "GOOD" | "MODERATE" | "WEAK" | "PRICE_ACTION" | "NONE";
 
 export interface SignalResult {
   direction: SignalDirection;
-  confidence: number; // 0-100
+  confidence: number;
   tier: SignalTier;
+  tierLabel: string;
   reasoning: string;
-  nextCandleTime: number; // ms timestamp of the next 1-minute candle
+  nextCandleTime: number;
   pair: string;
   source: string;
+  indicatorsUsed: string[];
   indicators: {
     rsi: number;
     macd: number;
     macd_hist: number;
     ema_trend: "bullish" | "bearish" | "neutral";
-    ema9: number;   // kept for UI compat (=ema5 here)
-    ema21: number;  // kept for UI compat (=ema13 here)
+    ema9: number;
+    ema21: number;
     ema50: number;
     sma20: number;
     bb_position: number;
-    stoch_rsi: number; // kept for UI compat (= %K of classic Stoch here)
+    stoch_rsi: number;
     momentum: number;
     atr_pct: number;
     price: number;
   };
 }
 
-function last<T>(a: T[]): T { return a[a.length - 1]; }
-function prev<T>(a: T[]): T { return a[a.length - 2]; }
-type Vote = "UP" | "DOWN" | "NONE";
+type Bias = "BULLISH" | "BEARISH" | "NEUTRAL";
+const last = <T,>(a: T[]) => a[a.length - 1];
 
-/* ---------------- Per-indicator decisions ---------------- */
+/* ---------------- Indicator decisions (lenient — must rarely be NEUTRAL) ---------------- */
 
-function emaVote(closes: number[]) {
-  const e5  = last(ema(closes, 5));
+function emaBias(closes: number[]): { bias: Bias; e5: number; e13: number; e50: number } {
+  const e5 = last(ema(closes, 5));
   const e13 = last(ema(closes, 13));
   const e50 = last(ema(closes, 50));
-  if (e5 > e13 && e13 > e50) return { vote: "UP" as Vote, e5, e13, e50 };
-  if (e5 < e13 && e13 < e50) return { vote: "DOWN" as Vote, e5, e13, e50 };
-  return { vote: "NONE" as Vote, e5, e13, e50 };
+  // 3-line stack
+  if (e5 > e13 && e13 > e50) return { bias: "BULLISH", e5, e13, e50 };
+  if (e5 < e13 && e13 < e50) return { bias: "BEARISH", e5, e13, e50 };
+  // 2-line agreement (fast pair)
+  if (e5 > e13) return { bias: "BULLISH", e5, e13, e50 };
+  if (e5 < e13) return { bias: "BEARISH", e5, e13, e50 };
+  return { bias: "NEUTRAL", e5, e13, e50 };
 }
 
-function rsiVote(closes: number[]) {
+function rsiBias(closes: number[]): { bias: Bias; value: number } {
   const r = rsi(closes, 14);
-  const cur = last(r), prv = prev(r);
-  let vote: Vote = "NONE";
-  if (!isNaN(cur)) {
-    const crossUp30 = prv <= 30 && cur > 30;
-    const crossDn70 = prv >= 70 && cur < 70;
-    if (crossUp30 || cur > 50) vote = "UP";
-    if (crossDn70 || cur < 50) vote = vote === "UP" ? "NONE" : "DOWN";
-  }
-  return { vote, value: cur };
+  const v = last(r);
+  if (isNaN(v)) return { bias: "NEUTRAL", value: 50 };
+  if (v > 52) return { bias: "BULLISH", value: v };
+  if (v < 48) return { bias: "BEARISH", value: v };
+  return { bias: "NEUTRAL", value: v };
 }
 
-function macdVote(closes: number[]) {
+function macdBias(closes: number[]): { bias: Bias; macd: number; hist: number } {
   const { macdLine, signalLine, histogram } = macd(closes, 12, 26, 9);
-  const m = last(macdLine), s = last(signalLine);
-  const pm = prev(macdLine), ps = prev(signalLine);
-  let vote: Vote = "NONE";
-  const bullCross = pm <= ps && m > s;
-  const bearCross = pm >= ps && m < s;
-  if (bullCross) vote = "UP";
-  else if (bearCross) vote = "DOWN";
-  // Persistence: if no fresh cross, lean with histogram sign + rising/falling
-  else if (last(histogram) > 0 && last(histogram) > prev(histogram)) vote = "UP";
-  else if (last(histogram) < 0 && last(histogram) < prev(histogram)) vote = "DOWN";
-  return { vote, macd: m, hist: last(histogram) };
+  const m = last(macdLine), s = last(signalLine), h = last(histogram);
+  if (isNaN(m) || isNaN(s)) return { bias: "NEUTRAL", macd: 0, hist: 0 };
+  if (m > s || h > 0) return { bias: "BULLISH", macd: m, hist: h };
+  if (m < s || h < 0) return { bias: "BEARISH", macd: m, hist: h };
+  return { bias: "NEUTRAL", macd: m, hist: h };
 }
 
-function bollingerVote(closes: number[]) {
+function bollingerBias(closes: number[]): { bias: Bias; pos: number } {
   const bb = bollinger(closes, 20, 2);
   const price = last(closes);
-  const prevPrice = prev(closes);
-  const lower = last(bb.lower), upper = last(bb.upper);
-  const prevLower = prev(bb.lower), prevUpper = prev(bb.upper);
+  const upper = last(bb.upper), lower = last(bb.lower), mid = last(bb.mid);
   const pos = (price - lower) / ((upper - lower) || 1);
-  let vote: Vote = "NONE";
-  // Lower-band bounce: prev close at/below lower, current closed back above
-  if (prevPrice <= prevLower * 1.001 && price > lower) vote = "UP";
-  // Upper-band rejection
-  else if (prevPrice >= prevUpper * 0.999 && price < upper) vote = "DOWN";
-  return { vote, pos };
+  if (isNaN(mid)) return { bias: "NEUTRAL", pos: 0.5 };
+  // Below mid → mean-reversion up bias; above mid → reversion down bias.
+  // Strong overshoot flips (touching upper = momentum continuation? we keep simple)
+  if (price < mid) return { bias: "BULLISH", pos };
+  if (price > mid) return { bias: "BEARISH", pos };
+  return { bias: "NEUTRAL", pos };
 }
 
-function stochVote(highs: number[], lows: number[], closes: number[]) {
-  const { k, d } = stochasticSlow(highs, lows, closes, 5, 3, 3);
-  const kc = last(k), dc = last(d), kp = prev(k), dp = prev(d);
-  let vote: Vote = "NONE";
-  if (!isNaN(kc) && !isNaN(dc) && !isNaN(kp) && !isNaN(dp)) {
-    const bullCross = kp <= dp && kc > dc && kc < 25;
-    const bearCross = kp >= dp && kc < dc && kc > 75;
-    if (bullCross) vote = "UP";
-    else if (bearCross) vote = "DOWN";
-    // Mild lean if already pointing
-    else if (kc > dc && kc < 80) vote = "UP";
-    else if (kc < dc && kc > 20) vote = "DOWN";
-  }
-  return { vote, k: kc };
+function stochBias(highs: number[], lows: number[], closes: number[]): { bias: Bias; k: number } {
+  const { k, d } = stochasticSlow(highs, lows, closes, 14, 3, 3);
+  const kc = last(k), dc = last(d);
+  if (isNaN(kc) || isNaN(dc)) return { bias: "NEUTRAL", k: 50 };
+  if (kc > dc) return { bias: "BULLISH", k: kc };
+  if (kc < dc) return { bias: "BEARISH", k: kc };
+  return { bias: "NEUTRAL", k: kc };
 }
 
-/* ---------------- Price action fallback ---------------- */
+/* ---------------- Price action factors ---------------- */
 
-function priceAction(candles: Candle[]) {
-  const closes = candles.map((c) => c.close);
-  const last5 = candles.slice(-5);
-  const last10 = candles.slice(-10);
+function priceActionFactors(candles: Candle[], ema5Last: number) {
+  const c = last(candles);
+  const range = (c.high - c.low) || 1e-9;
+  const body = Math.abs(c.close - c.open);
+  const upperWick = c.high - Math.max(c.open, c.close);
+  const lowerWick = Math.min(c.open, c.close) - c.low;
+
   let bull = 0, bear = 0;
   const notes: string[] = [];
 
-  // 1. Body strength on most recent candle
-  const cLast = last(candles);
-  const range = cLast.high - cLast.low || 1e-9;
-  const body = Math.abs(cLast.close - cLast.open);
-  const bodyPct = body / range;
-  if (bodyPct > 0.6) {
-    if (cLast.close > cLast.open) { bull++; notes.push("strong bull body"); }
-    else { bear++; notes.push("strong bear body"); }
+  // 1. Last 3 candle direction
+  const last3 = candles.slice(-3);
+  const up3 = last3.filter((k) => k.close > k.open).length;
+  if (up3 >= 2) { bull++; notes.push("3-bar up"); }
+  else if (up3 <= 1) { bear++; notes.push("3-bar down"); }
+
+  // 2. Candle body size (>50% of range)
+  if (body / range > 0.5) {
+    if (c.close > c.open) { bull++; notes.push("strong body"); }
+    else { bear++; notes.push("strong body"); }
   }
 
-  // 2. Wick rejection
-  const upperWick = cLast.high - Math.max(cLast.open, cLast.close);
-  const lowerWick = Math.min(cLast.open, cLast.close) - cLast.low;
-  if (lowerWick > body * 1.5 && lowerWick / range > 0.4) { bull++; notes.push("lower-wick rejection"); }
-  if (upperWick > body * 1.5 && upperWick / range > 0.4) { bear++; notes.push("upper-wick rejection"); }
+  // 3. Wick rejection
+  if (lowerWick > body && lowerWick / range > 0.35) { bull++; notes.push("lower-wick rejection"); }
+  if (upperWick > body && upperWick / range > 0.35) { bear++; notes.push("upper-wick rejection"); }
 
-  // 3. Last 5 momentum direction
-  const drift5 = last5[last5.length - 1].close - last5[0].close;
-  if (drift5 > 0) bull++; else if (drift5 < 0) bear++;
+  // 4. Price vs EMA5
+  if (c.close > ema5Last) bull++;
+  else if (c.close < ema5Last) bear++;
 
-  // 4. Last 10 trend
-  const drift10 = last10[last10.length - 1].close - last10[0].close;
-  if (drift10 > 0) bull++; else if (drift10 < 0) bear++;
+  // 5. Range expansion (current range > avg of prev 5)
+  const prev5 = candles.slice(-6, -1);
+  const avgRange = prev5.reduce((s, k) => s + (k.high - k.low), 0) / prev5.length;
+  if (range > avgRange * 1.2) {
+    if (c.close > c.open) { bull++; notes.push("range expansion"); }
+    else { bear++; notes.push("range expansion"); }
+  }
 
-  // 5. EMA slope
-  const e21 = ema(closes, 21);
-  const slope = last(e21) - e21[e21.length - 4];
-  if (slope > 0) bull++; else if (slope < 0) bear++;
+  // 6. Close position within range
+  const closePos = (c.close - c.low) / range;
+  if (closePos > 0.6) bull++;
+  else if (closePos < 0.4) bear++;
 
-  // 6. Micro breakout vs 5-candle high/low
-  const prior5 = candles.slice(-6, -1);
-  const hh = Math.max(...prior5.map((c) => c.high));
-  const ll = Math.min(...prior5.map((c) => c.low));
-  if (cLast.close > hh) { bull++; notes.push("micro breakout up"); }
-  if (cLast.close < ll) { bear++; notes.push("micro breakout down"); }
-
-  // 7. Support / resistance proximity (within 0.1% of recent SR)
-  const proximityPct = 0.001;
-  const nearSupport = Math.abs(cLast.close - ll) / cLast.close < proximityPct;
-  const nearResistance = Math.abs(hh - cLast.close) / cLast.close < proximityPct;
-  if (nearSupport && cLast.close > cLast.open) { bull++; notes.push("bounce at support"); }
-  if (nearResistance && cLast.close < cLast.open) { bear++; notes.push("rejection at resistance"); }
-
-  const dir: Vote = bull > bear ? "UP" : bear > bull ? "DOWN" : "NONE";
+  const dir: Bias = bull > bear ? "BULLISH" : bear > bull ? "BEARISH" : "NEUTRAL";
   const aligned = Math.max(bull, bear);
-  const note = notes.slice(0, 3).join(", ") || (dir === "UP" ? "bullish bias" : dir === "DOWN" ? "bearish bias" : "flat");
-  return { dir, bull, bear, aligned, note };
+  return { dir, bull, bear, aligned, note: notes.slice(0, 3).join(", ") || "price action bias" };
 }
 
 /* ---------------- Master analyze ---------------- */
 
 function analyze(candles: Candle[], pair: string, source: string): SignalResult {
   const closes = candles.map((c) => c.close);
-  const highs  = candles.map((c) => c.high);
-  const lows   = candles.map((c) => c.low);
+  const highs = candles.map((c) => c.high);
+  const lows = candles.map((c) => c.low);
 
-  const ev = emaVote(closes);
-  const rv = rsiVote(closes);
-  const mv = macdVote(closes);
-  const bv = bollingerVote(closes);
-  const sv = stochVote(highs, lows, closes);
+  const e = emaBias(closes);
+  const r = rsiBias(closes);
+  const m = macdBias(closes);
+  const b = bollingerBias(closes);
+  const s = stochBias(highs, lows, closes);
 
-  const votes: { name: string; vote: Vote }[] = [
-    { name: "EMA",  vote: ev.vote },
-    { name: "RSI",  vote: rv.vote },
-    { name: "MACD", vote: mv.vote },
-    { name: "BB",   vote: bv.vote },
-    { name: "Stoch", vote: sv.vote },
+  const indicators = [
+    { name: "EMA", bias: e.bias },
+    { name: "RSI", bias: r.bias },
+    { name: "MACD", bias: m.bias },
+    { name: "BB", bias: b.bias },
+    { name: "Stoch", bias: s.bias },
   ];
-  const upVotes   = votes.filter((v) => v.vote === "UP").length;
-  const downVotes = votes.filter((v) => v.vote === "DOWN").length;
+
+  const bull = indicators.filter((i) => i.bias === "BULLISH");
+  const bear = indicators.filter((i) => i.bias === "BEARISH");
 
   let direction: SignalDirection = "NEUTRAL";
-  let aligned = 0;
-  let alignedNames: string[] = [];
-  if (upVotes > downVotes)      { direction = "UP";   aligned = upVotes;   alignedNames = votes.filter(v => v.vote === "UP").map(v => v.name); }
-  else if (downVotes > upVotes) { direction = "DOWN"; aligned = downVotes; alignedNames = votes.filter(v => v.vote === "DOWN").map(v => v.name); }
+  let agreeing: typeof indicators = [];
+  if (bull.length > bear.length) { direction = "UP"; agreeing = bull; }
+  else if (bear.length > bull.length) { direction = "DOWN"; agreeing = bear; }
 
-  // Volatility / anti-loss filters
+  // Volatility check (only block on extreme conditions)
   const atrArr = atr(highs, lows, closes, 14);
   const price = last(closes);
   const atrPct = (last(atrArr) / price) * 100;
-  const tooVolatile = atrPct > 1.5;
-  const tooFlat = atrPct < 0.015;
+  const trulyFlat = atrPct < 0.005; // extremely low only
 
-  // Indicator-derived stats kept for UI compatibility
-  const rsiV = rv.value;
-  const macdHist = mv.hist;
+  // Stats for UI
   const bb = bollinger(closes, 20, 2);
   const bbPos = (price - last(bb.lower)) / ((last(bb.upper) - last(bb.lower)) || 1);
   const mom = last(momentum(closes, 10));
   const s20 = last(sma(closes, 20));
+  const pa = priceActionFactors(candles, e.e5);
 
-  // ---- Tiered decision ----
-  const pa = priceAction(candles);
   let tier: SignalTier = "NONE";
   let confidence = 0;
-  const reasonParts: string[] = [];
+  let tierLabel = "NO SIGNAL";
+  let reasonParts: string[] = [];
+  let usedNames: string[] = agreeing.map((i) => i.name);
 
-  if (tooVolatile || tooFlat || direction === "NEUTRAL") {
-    // try PA-only path before giving up
-    if (!tooVolatile && !tooFlat && pa.aligned >= 5 && pa.dir !== "NONE") {
-      direction = pa.dir as SignalDirection;
-      tier = "LOW";
-      confidence = Math.min(59, 50 + (pa.aligned - 5) * 2);
-      reasonParts.push(`Price action ${pa.aligned} factors (${pa.note})`);
-    } else {
-      tier = "NONE";
-      direction = "NEUTRAL";
-      confidence = 0;
-    }
-  } else if (aligned >= 3) {
-    tier = "HIGH";
-    // 3→75, 4→85, 5→95 base, +0..5 from PA agreement
-    const base = 75 + (aligned - 3) * 10;
-    const paBoost = pa.dir === direction ? Math.min(5, pa.aligned) : 0;
-    confidence = Math.min(95, base + paBoost);
-    reasonParts.push(`${aligned}/5 indicators (${alignedNames.join(", ")})`);
+  const aligned = agreeing.length;
+
+  if (trulyFlat) {
+    tier = "NONE";
+    direction = "NEUTRAL";
+  } else if (aligned >= 4) {
+    tier = "STRONG"; tierLabel = "STRONG SIGNAL";
+    confidence = aligned === 5 ? 92 : 85;
+    if (pa.dir === (direction === "UP" ? "BULLISH" : "BEARISH")) confidence = Math.min(95, confidence + 3);
+    reasonParts.push(`${aligned}/5 indicators aligned`);
+  } else if (aligned === 3) {
+    tier = "GOOD"; tierLabel = "GOOD SIGNAL";
+    confidence = 72;
+    if (pa.dir === (direction === "UP" ? "BULLISH" : "BEARISH")) confidence = Math.min(79, confidence + 5);
+    reasonParts.push(`3/5 indicators aligned`);
   } else if (aligned === 2) {
-    // need PA confirmation in same direction
-    if (pa.dir === direction && pa.aligned >= 3) {
-      tier = "MODERATE";
-      confidence = Math.min(74, 60 + pa.aligned * 2);
-      reasonParts.push(`${aligned}/5 indicators (${alignedNames.join(", ")}) + PA confirms (${pa.note})`);
-    } else {
-      tier = "NONE";
-      direction = "NEUTRAL";
+    // confirm with last 3 candle trend
+    const last3 = candles.slice(-3);
+    const up3 = last3.filter((k) => k.close > k.open).length;
+    const trend3Up = up3 >= 2;
+    const trend3Down = up3 <= 1;
+    const confirms = (direction === "UP" && trend3Up) || (direction === "DOWN" && trend3Down);
+    if (confirms || pa.dir === (direction === "UP" ? "BULLISH" : "BEARISH")) {
+      tier = "MODERATE"; tierLabel = "MODERATE SIGNAL";
+      confidence = 60;
+      reasonParts.push(`2/5 indicators + 3-candle trend confirms`);
     }
   } else if (aligned === 1) {
-    if (pa.dir === direction && pa.aligned >= 5) {
-      tier = "LOW";
-      confidence = Math.min(59, 50 + pa.aligned);
-      reasonParts.push(`Only ${alignedNames[0]} aligned, but PA strongly supports (${pa.note})`);
-    } else {
-      tier = "NONE";
-      direction = "NEUTRAL";
+    // 3/5 of last 5 candles same direction?
+    const last5 = candles.slice(-5);
+    const up5 = last5.filter((k) => k.close > k.open).length;
+    const momUp = up5 >= 3;
+    const momDown = up5 <= 2;
+    const confirms = (direction === "UP" && momUp) || (direction === "DOWN" && momDown);
+    if (confirms) {
+      tier = "WEAK"; tierLabel = "WEAK SIGNAL";
+      confidence = 52;
+      reasonParts.push(`1 indicator + 5-candle momentum confirms`);
+    }
+  }
+
+  // Price action fallback (if no tier yet and PA has 3+ aligned factors)
+  if (tier === "NONE" && !trulyFlat && pa.dir !== "NEUTRAL" && pa.aligned >= 3) {
+    direction = pa.dir === "BULLISH" ? "UP" : "DOWN";
+    tier = "WEAK"; tierLabel = "PRICE ACTION SIGNAL";
+    confidence = Math.min(58, 50 + pa.aligned);
+    usedNames = ["Price Action"];
+    reasonParts.push(`Price action: ${pa.note}`);
+  }
+
+  // Last-resort fallback: use whichever side has more votes (or PA), tiny confidence
+  if (tier === "NONE" && !trulyFlat) {
+    let dirGuess: SignalDirection = "NEUTRAL";
+    if (bull.length > bear.length) dirGuess = "UP";
+    else if (bear.length > bull.length) dirGuess = "DOWN";
+    else if (pa.dir === "BULLISH") dirGuess = "UP";
+    else if (pa.dir === "BEARISH") dirGuess = "DOWN";
+    else if (price > s20) dirGuess = "UP";
+    else if (price < s20) dirGuess = "DOWN";
+
+    if (dirGuess !== "NEUTRAL") {
+      direction = dirGuess;
+      tier = "WEAK"; tierLabel = "WEAK SIGNAL";
+      confidence = 51;
+      usedNames = agreeing.length ? agreeing.map((i) => i.name) : ["Trend bias"];
+      reasonParts.push("Lean from composite + trend bias");
     }
   }
 
   if (tier === "NONE") {
     direction = "NEUTRAL";
     confidence = 0;
+    reasonParts.push(`Market flat (ATR ${atrPct.toFixed(3)}%)`);
   }
 
-  // Next 1m candle (clicks at 12:00:25 → 12:01:00)
   const now = Date.now();
   const nextCandleTime = Math.floor(now / 60000) * 60000 + 60000;
 
-  const tierLabel =
-    tier === "HIGH" ? "HIGH CONFIDENCE"
-    : tier === "MODERATE" ? "MODERATE CONFIDENCE"
-    : tier === "LOW" ? "LOW CONFIDENCE"
-    : "NO SIGNAL";
-
   const reasoning = tier === "NONE"
-    ? `NO SIGNAL — waiting for stronger confirmation. ${upVotes} up / ${downVotes} down vote(s)${tooVolatile ? ", volatility too high" : ""}${tooFlat ? ", market too flat" : ""}.`
-    : `${tierLabel} · ${reasonParts.join(" · ")} · RSI ${rsiV.toFixed(1)}, MACD hist ${macdHist >= 0 ? "+" : ""}${macdHist.toFixed(4)}, ATR ${atrPct.toFixed(3)}%. Composite leans ${direction}.`;
+    ? `NO SIGNAL — ${reasonParts.join(", ")}.`
+    : `${tierLabel} · ${reasonParts.join(" · ")} · RSI ${r.value.toFixed(1)}, MACD hist ${m.hist >= 0 ? "+" : ""}${m.hist.toFixed(4)}, ATR ${atrPct.toFixed(3)}%.`;
 
   return {
     direction,
     confidence,
     tier,
+    tierLabel,
     reasoning,
     nextCandleTime,
     pair,
     source,
+    indicatorsUsed: usedNames,
     indicators: {
-      rsi: rsiV,
-      macd: mv.macd,
-      macd_hist: macdHist,
-      ema_trend: ev.vote === "UP" ? "bullish" : ev.vote === "DOWN" ? "bearish" : "neutral",
-      ema9: ev.e5, ema21: ev.e13, ema50: ev.e50,
+      rsi: r.value,
+      macd: m.macd,
+      macd_hist: m.hist,
+      ema_trend: e.bias === "BULLISH" ? "bullish" : e.bias === "BEARISH" ? "bearish" : "neutral",
+      ema9: e.e5, ema21: e.e13, ema50: e.e50,
       sma20: s20,
       bb_position: bbPos,
-      stoch_rsi: sv.k,
-      momentum: mom,
+      stoch_rsi: s.k,
+      momentum: isNaN(mom) ? 0 : mom,
       atr_pct: atrPct,
       price,
     },
@@ -304,33 +305,41 @@ export async function generateSignal(pair: string): Promise<SignalResult | { err
   if (cached && Date.now() - cached.ts < CACHE_MS && cached.result.nextCandleTime > Date.now()) {
     return cached.result;
   }
-  const { candles, source, error } = await fetchCandles({ data: { pair, limit: 120 } });
-  if (error || candles.length < 60) {
-    // Serve stale cache if present so user always sees an analyzed signal
+  try {
+    const { candles, source, error } = await fetchCandles({ data: { pair, limit: 120 } });
+    if (error || candles.length < 30) {
+      if (cached) return cached.result;
+      return { error: "Market data unavailable. Try again." };
+    }
+    const result = analyze(candles, pair, source);
+    signalCache.set(pair, { result, ts: Date.now() });
+    return result;
+  } catch {
     if (cached) return cached.result;
-    return { error: error || "Not enough live candle data to analyze." };
+    return { error: "Market data unavailable. Try again." };
   }
-  const result = analyze(candles, pair, source);
-  signalCache.set(pair, { result, ts: Date.now() });
-  return result;
 }
 
 export async function prefetchSignal(pair: string): Promise<void> {
   try {
     const { candles, source, error } = await fetchCandles({ data: { pair, limit: 120 } });
-    if (error || candles.length < 60) return;
+    if (error || candles.length < 30) return;
     const result = analyze(candles, pair, source);
     signalCache.set(pair, { result, ts: Date.now() });
   } catch { /* ignore */ }
 }
 
 export async function getTrendStrength(pair: string): Promise<number> {
-  const { candles } = await fetchCandles({ data: { pair, limit: 60 } });
-  if (candles.length < 30) return 50;
-  const closes = candles.map((c) => c.close);
-  const s = sma(closes, 20);
-  const price = closes[closes.length - 1];
-  const smaV = s[s.length - 1];
-  const pct = ((price - smaV) / smaV) * 100;
-  return Math.max(0, Math.min(100, Math.round(50 + pct * 50)));
+  try {
+    const { candles } = await fetchCandles({ data: { pair, limit: 60 } });
+    if (candles.length < 30) return 50;
+    const closes = candles.map((c) => c.close);
+    const s = sma(closes, 20);
+    const price = closes[closes.length - 1];
+    const smaV = s[s.length - 1];
+    const pct = ((price - smaV) / smaV) * 100;
+    return Math.max(0, Math.min(100, Math.round(50 + pct * 50)));
+  } catch {
+    return 50;
+  }
 }
