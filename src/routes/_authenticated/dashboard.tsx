@@ -111,7 +111,7 @@ function DashboardPage() {
     setAnalyzing(false);
 
     if ("error" in result) {
-      toast.error("Analyzing market... please try again in a moment.");
+      toast.error(result.error || "Market data unavailable. Try again.");
       setSignal(null);
       return;
     }
