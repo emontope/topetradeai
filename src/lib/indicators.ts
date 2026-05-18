@@ -106,3 +106,26 @@ export function atr(highs: number[], lows: number[], closes: number[], period = 
   }
   return ema(tr, period);
 }
+
+// Classic Stochastic Oscillator (slow): %K = SMA of raw %K, %D = SMA of %K.
+export function stochasticSlow(
+  highs: number[],
+  lows: number[],
+  closes: number[],
+  kPeriod = 5,
+  dPeriod = 3,
+  smooth = 3,
+): { k: number[]; d: number[] } {
+  const raw: number[] = new Array(closes.length).fill(NaN);
+  for (let i = kPeriod - 1; i < closes.length; i++) {
+    let hh = -Infinity, ll = Infinity;
+    for (let j = i - kPeriod + 1; j <= i; j++) {
+      if (highs[j] > hh) hh = highs[j];
+      if (lows[j] < ll) ll = lows[j];
+    }
+    raw[i] = hh === ll ? 50 : ((closes[i] - ll) / (hh - ll)) * 100;
+  }
+  const k = sma(raw.map((v) => (isNaN(v) ? 0 : v)), smooth).map((v, i) => (i < kPeriod + smooth - 2 ? NaN : v));
+  const d = sma(k.map((v) => (isNaN(v) ? 0 : v)), dPeriod).map((v, i) => (i < kPeriod + smooth + dPeriod - 3 ? NaN : v));
+  return { k, d };
+}
