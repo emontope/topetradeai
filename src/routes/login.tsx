@@ -22,8 +22,8 @@ function LoginPage() {
     setLoading(true);
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     setLoading(false);
-    if (error) return toast.error(error.message);
-    toast.success("Welcome back");
+    if (error) return toast.error("Invalid email or password");
+    toast.success("Welcome back! 👋", { duration: 2000 });
     navigate({ to: "/dashboard" });
   };
 
