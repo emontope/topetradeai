@@ -1,5 +1,5 @@
 import { Link, Outlet, useRouterState, useNavigate } from "@tanstack/react-router";
-import { LayoutDashboard, BarChart3, Activity, Cpu, Globe2, Gauge, User, LifeBuoy, LogOut } from "lucide-react";
+import { LayoutDashboard, BarChart3, Cpu, Globe2, Gauge, User, LifeBuoy, LogOut } from "lucide-react";
 import { Logo } from "./Logo";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,6 @@ type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; hash?:
 
 const TRADING: NavItem[] = [
   { to: "/dashboard", label: "Overview", icon: LayoutDashboard },
-  { to: "/dashboard", label: "Live Signals", icon: Activity, hash: "live-signals" },
   { to: "/history",   label: "Performance", icon: BarChart3 },
 ];
 
@@ -93,7 +92,7 @@ export function AppShell() {
 
         {/* Mobile nav */}
         <nav className="md:hidden flex gap-1 mt-3 overflow-x-auto">
-          {[...TRADING.slice(0, 1), ...TRADING.slice(2), ...ACCOUNT].map((item) => {
+          {[...TRADING, ...ACCOUNT].map((item) => {
             const active = path === item.to;
             const Icon = item.icon;
             return (

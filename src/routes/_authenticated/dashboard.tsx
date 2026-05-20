@@ -128,6 +128,7 @@ function DashboardPage() {
         direction: result.direction,
         confidence: result.confidence,
         reasoning: result.reasoning,
+        entry_price: result.indicators.price,
         result: "PENDING",
       });
       if (error) toast.error("Could not save signal");
