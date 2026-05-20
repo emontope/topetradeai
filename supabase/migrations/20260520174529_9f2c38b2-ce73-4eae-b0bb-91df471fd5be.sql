@@ -1,0 +1,3 @@
+
+ALTER TABLE public.signals ADD COLUMN IF NOT EXISTS entry_price NUMERIC;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS history_reset_at TIMESTAMPTZ NOT NULL DEFAULT now();

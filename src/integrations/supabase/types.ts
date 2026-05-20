@@ -19,6 +19,7 @@ export type Database = {
           created_at: string
           display_name: string | null
           email: string | null
+          history_reset_at: string
           id: string
           updated_at: string
         }
@@ -26,6 +27,7 @@ export type Database = {
           created_at?: string
           display_name?: string | null
           email?: string | null
+          history_reset_at?: string
           id: string
           updated_at?: string
         }
@@ -33,6 +35,7 @@ export type Database = {
           created_at?: string
           display_name?: string | null
           email?: string | null
+          history_reset_at?: string
           id?: string
           updated_at?: string
         }
@@ -43,6 +46,7 @@ export type Database = {
           confidence: number
           created_at: string
           direction: string
+          entry_price: number | null
           id: string
           pair: string
           reasoning: string | null
@@ -53,6 +57,7 @@ export type Database = {
           confidence: number
           created_at?: string
           direction: string
+          entry_price?: number | null
           id?: string
           pair: string
           reasoning?: string | null
@@ -63,6 +68,7 @@ export type Database = {
           confidence?: number
           created_at?: string
           direction?: string
+          entry_price?: number | null
           id?: string
           pair?: string
           reasoning?: string | null
