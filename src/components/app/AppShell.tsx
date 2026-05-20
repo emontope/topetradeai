@@ -92,7 +92,7 @@ export function AppShell() {
 
         {/* Mobile nav */}
         <nav className="md:hidden flex gap-1 mt-3 overflow-x-auto">
-          {[...TRADING.slice(0, 1), ...TRADING.slice(2), ...ACCOUNT].map((item) => {
+          {[...TRADING, ...ACCOUNT].map((item) => {
             const active = path === item.to;
             const Icon = item.icon;
             return (
